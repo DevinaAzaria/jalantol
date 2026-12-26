@@ -16,6 +16,8 @@ env:
   RUST_VERSION: 1.101.0
 jobs:
   audit-tool:
+    # The initial run already prepared this artifact. Explicitly opt in again only when needed.
+    if: contains(github.event.head_commit.message, '[prepare-audit]')
     name: Prepare pinned audit tool and public advisory database
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -78,11 +80,14 @@ jobs:
           set -euo pipefail
           python3 scripts/dependency-lab/stage_candidate.py
           cargo +"$RUST_VERSION" update -p zip -p rusqlite
-          python3 scripts/dependency-lab/stage_candidate.py --verify-lock
           cp Cargo.toml Cargo.lock "$RUNNER_TEMP/candidate-output/"
+          python3 scripts/dependency-lab/stage_candidate.py --verify-lock
           cargo +"$RUST_VERSION" tree --locked -e features -i libsqlite3-sys > "$RUNNER_TEMP/candidate-output/sqlcipher-features.txt"
           cargo +"$RUST_VERSION" tree --locked -i zip > "$RUNNER_TEMP/candidate-output/zip-tree.txt"
-          cargo +"$RUST_VERSION" tree --locked -i sqlcipher-src > "$RUNNER_TEMP/candidate-output/sqlcipher-tree.txt"
+          cargo +"$RUST_VERSION" tree --locked --target x86_64-unknown-linux-gnu -i sqlcipher-src@421.0.0 > "$RUNNER_TEMP/candidate-output/sqlcipher-tree.txt"
+          cargo +"$RUST_VERSION" tree --locked --target x86_64-unknown-linux-gnu -e features > "$RUNNER_TEMP/candidate-output/native-tree.txt"
+          grep -q "sqlcipher-src v421.0.0" "$RUNNER_TEMP/candidate-output/native-tree.txt"
+          if grep -q "sqlcipher-src v422.0.0" "$RUNNER_TEMP/candidate-output/native-tree.txt"; then echo "unexpected native SQLCipher source"; exit 1; fi
       - name: Prove runtime native version and encrypted catalog compatibility
         shell: bash
         run: |
