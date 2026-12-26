@@ -66,3 +66,15 @@ fn synthetic_catalog_native_compatibility() {
         _ => panic!("invalid phase"),
     }
 }
+
+#[test]
+fn unsigned_catalog_value_bounds_fail_closed() {
+    let db = Connection::open_in_memory().expect("in-memory test");
+    let max = i64::MAX as u64;
+    let out: u64 = db.query_row("SELECT ?1", [max], |r| r.get(0)).unwrap();
+    assert_eq!(out, max);
+    assert!(db.query_row("SELECT -1", [], |r| r.get::<_, u64>(0)).is_err(),
+            "negative SQL integer unexpectedly accepted as unsigned");
+    assert!(db.query_row("SELECT ?1", [u64::MAX], |r| r.get::<_, i64>(0)).is_err(),
+            "out-of-range unsigned input unexpectedly accepted");
+}

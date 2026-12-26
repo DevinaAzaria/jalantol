@@ -9,7 +9,7 @@ def patch():
     before=manifest.read_text()
     pairs=[
         ('rusqlite = { version = "0.34", optional = true, features = ["bundled-sqlcipher-vendored-openssl"] }',
-         'rusqlite = { version = "=0.44.0", optional = true, features = ["bundled-sqlcipher-vendored-openssl"] }',1),
+         'rusqlite = { version = "=0.44.0", optional = true, features = ["bundled-sqlcipher-vendored-openssl", "fallible_uint"] }',1),
         ('zip = { version = "4", default-features = false }',
          'zip = { version = "=9.10.1", default-features = false }',2),
     ]
