@@ -37,7 +37,7 @@ serde_json = "1"
 tao = { version = "0.37", optional = true }
 tray-icon = { version = "0.25", optional = true, default-features = false, features = ["libappindicator"] }
 open = { version = "5", optional = true }
-rusqlite = { version = "0.34", optional = true, features = ["bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { version = "=0.44.0", optional = true, features = ["bundled-sqlcipher-vendored-openssl", "fallible_uint"] }
 chacha20poly1305 = { version = "0.10", optional = true }
 chrono = "0.4"
 dirs = "7"
@@ -55,7 +55,7 @@ fastcdc = "5"
 hmac = { version = "0.12", optional = true }
 zeroize = { version = "1.8", optional = true, features = ["derive"] }
 tower-http = { version = "0.6", default-features = false, features = ["compression-gzip"] }
-zip = { version = "4", default-features = false }
+zip = { version = "=9.10.1", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # Console input without echo (key prompt), plus what Drive needs.
@@ -73,7 +73,7 @@ objc2-local-authentication = { version = "0.3", optional = true, default-feature
 
 [dev-dependencies]
 # Reads back the archives the server writes.
-zip = { version = "4", default-features = false }
+zip = { version = "=9.10.1", default-features = false }
 
 [profile.release]
 strip = true
