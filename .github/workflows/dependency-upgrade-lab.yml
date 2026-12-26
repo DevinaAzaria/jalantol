@@ -1,0 +1,115 @@
+name: Dependency upgrade lab
+# Disposable branch-only experiment. No deployment, secrets or write token.
+on:
+  push:
+    branches: ['lab/dependency-hardening']
+    paths:
+      - '.github/workflows/dependency-upgrade-lab.yml'
+      - 'scripts/dependency-lab/**'
+permissions:
+  contents: read
+concurrency:
+  group: dependency-upgrade-lab-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+  RUST_VERSION: 1.101.0
+jobs:
+  audit-tool:
+    name: Prepare pinned audit tool and public advisory database
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Install exact compiler and audit tool
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          cargo +"$RUST_VERSION" install cargo-audit --version '=0.23.0' --locked --root "$RUNNER_TEMP/audit-tool"
+          mkdir -p "$RUNNER_TEMP/audit-output"
+          cp "$RUNNER_TEMP/audit-tool/bin/cargo-audit" "$RUNNER_TEMP/audit-output/"
+          rustc +"$RUST_VERSION" --version --verbose > "$RUNNER_TEMP/audit-output/toolchain.txt"
+      - name: Package exact public advisory snapshot
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init "$RUNNER_TEMP/advisory-db"
+          git -C "$RUNNER_TEMP/advisory-db" remote add origin https://github.com/RustSec/advisory-db.git
+          git -C "$RUNNER_TEMP/advisory-db" fetch --depth=1 origin bc59f0e1a3b483937cc168f612e1fee83e0216ec
+          git -C "$RUNNER_TEMP/advisory-db" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/advisory-db" rev-parse HEAD)" = bc59f0e1a3b483937cc168f612e1fee83e0216ec
+          test "$(git -C "$RUNNER_TEMP/advisory-db" rev-parse HEAD^{tree})" = 806ee3ca26ed1e2cfa2ad0b3a26ff9d1594f8da2
+          tar -czf "$RUNNER_TEMP/audit-output/advisory-db.tar.gz" -C "$RUNNER_TEMP" advisory-db
+          cd "$RUNNER_TEMP/audit-output"
+          sha256sum cargo-audit advisory-db.tar.gz toolchain.txt > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dependency-lab-audit-tool
+          path: ${{ runner.temp }}/audit-output/
+          if-no-files-found: error
+          retention-days: 7
+  candidate:
+    name: Candidate ZIP and SQLCipher upgrade (Linux x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Pin compiler and initialize synthetic workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          mkdir -p "$RUNNER_TEMP/candidate-output"
+          rustc +"$RUST_VERSION" --version --verbose > "$RUNNER_TEMP/candidate-output/toolchain.txt"
+          cp scripts/dependency-lab/native_probe.rs tests/dependency_lab_probe.rs
+      - name: Record baseline SQLCipher runtime and create synthetic catalog
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEP_LAB_PHASE=baseline
+          export DEP_LAB_CATALOG="$RUNNER_TEMP/synthetic-catalog.db"
+          cargo +"$RUST_VERSION" test --locked --test dependency_lab_probe -- --nocapture 2>&1 | tee "$RUNNER_TEMP/candidate-output/baseline-native.txt"
+      - name: Resolve scoped manifest candidate in runner only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/dependency-lab/stage_candidate.py
+          cargo +"$RUST_VERSION" update -p zip -p rusqlite
+          python3 scripts/dependency-lab/stage_candidate.py --verify-lock
+          cp Cargo.toml Cargo.lock "$RUNNER_TEMP/candidate-output/"
+          cargo +"$RUST_VERSION" tree --locked -e features -i libsqlite3-sys > "$RUNNER_TEMP/candidate-output/sqlcipher-features.txt"
+          cargo +"$RUST_VERSION" tree --locked -i zip > "$RUNNER_TEMP/candidate-output/zip-tree.txt"
+          cargo +"$RUST_VERSION" tree --locked -i sqlcipher-src > "$RUNNER_TEMP/candidate-output/sqlcipher-tree.txt"
+      - name: Prove runtime native version and encrypted catalog compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEP_LAB_PHASE=candidate
+          export DEP_LAB_CATALOG="$RUNNER_TEMP/synthetic-catalog.db"
+          cargo +"$RUST_VERSION" test --locked --test dependency_lab_probe -- --nocapture 2>&1 | tee "$RUNNER_TEMP/candidate-output/candidate-native.txt"
+      - name: Candidate regression suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEP_LAB_PHASE=candidate
+          export DEP_LAB_CATALOG="$RUNNER_TEMP/synthetic-catalog.db"
+          cargo +"$RUST_VERSION" check --locked --no-default-features
+          cargo +"$RUST_VERSION" test --locked 2>&1 | tee "$RUNNER_TEMP/candidate-output/candidate-tests.txt"
+      - name: Build isolated candidate agent
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +"$RUST_VERSION" build --locked --release
+          cp target/release/jalantol "$RUNNER_TEMP/candidate-output/"
+          cd "$RUNNER_TEMP/candidate-output"
+          sha256sum Cargo.toml Cargo.lock jalantol > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: dependency-lab-candidate-linux-x64
+          path: ${{ runner.temp }}/candidate-output/
+          if-no-files-found: error
+          retention-days: 7
